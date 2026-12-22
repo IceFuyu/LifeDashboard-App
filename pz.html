@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Prüfungszentrale</title>
+</head>
+<body>
+<script>
+/* Leere Hülle für die Prüfungszentrale (src/screens/Pz.tsx). Hier stehen keine Inhalte: Die App lädt die
+   Seite mit dem Schlüssel des Nutzers aus dem privaten Repo und schickt sie per Nachricht hierher.
+   Der Rahmen ist abgeschottet (sandbox ohne same-origin), deshalb laufen localStorage und /api/lernstand
+   über die App. */
+function bruecke(init) {
+  var daten = init.store, melde = function (m) { parent.postMessage(m, '*'); };
+  var hat = function (k) { return Object.prototype.hasOwnProperty.call(daten, k); };
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+    getItem: function (k) { return hat(k) ? daten[k] : null; },
+    setItem: function (k, v) { v = String(v); if (hat(k) && daten[k] === v) return; daten[k] = v; melde({ pz: 'set', k: String(k), v: v }); },
+    removeItem: function (k) { delete daten[k]; melde({ pz: 'del', k: String(k) }); },
+    key: function (i) { return Object.keys(daten)[i] || null; },
+    get length() { return Object.keys(daten).length; }
+  } });
+
+  var nr = 0, wartet = {}, echt = window.fetch;
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== parent || !d || d.pz !== 'stand' || !wartet[d.id]) return;
+    wartet[d.id](d.stand); delete wartet[d.id];
+  });
+  window.fetch = function (url, o) {
+    if (url !== '/api/lernstand') return echt.apply(window, arguments);
+    return new Promise(function (ok) {
+      var id = ++nr, post = !!(o && o.method === 'POST');
+      wartet[id] = function (st) { ok(new Response(JSON.stringify(post ? { ok: true, stand: st } : st), { headers: { 'Content-Type': 'application/json' } })); };
+      melde({ pz: 'stand', id: id, body: post ? o.body : null });
+    });
+  };
+
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]'); if (!a) return;
+    var h = a.getAttribute('href');
+    if (/^(#|https?:|mailto:|data:|blob:)/.test(h)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (/funktionen-trainer/.test(h)) return melde({ pz: 'trainer', hash: h.split('#')[1] || '' });
+    alert('PDFs liegen nur auf dem PC und gehen am Handy nicht auf.');
+  }, true);
+  if (init.hash) location.hash = init.hash;
+}
+if (parent === window) document.body.textContent = 'Diese Seite geht nur in der Dashboard-App auf.';
+else {
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== parent || !d || d.pz !== 'init') return;
+    var js = '(' + bruecke + ')(' + JSON.stringify({ store: d.store, hash: d.hash }).replace(/</g, '\\u003c') + ')';
+    var html = d.html.replace(/<head[^>]*>/i, function (m) { return m + '<script>' + js + '<\/script>'; });
+    document.open(); document.write(html); document.close();
+  });
+  parent.postMessage({ pz: 'bereit' }, '*');
+}
+</script>
+</body>
+</html>
